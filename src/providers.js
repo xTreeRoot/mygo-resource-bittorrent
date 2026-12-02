@@ -58,8 +58,11 @@ export async function searchProviders(query, engine) {
     if (result.status !== 'fulfilled') continue;
     for (const item of result.value) {
       const previous = merged.get(item.id);
-      if (!previous || (item.seeders ?? -1) > (previous.seeders ?? -1)) merged.set(item.id, item);
+      const best = !previous || (item.seeders ?? -1) > (previous.seeders ?? -1) ? item : previous;
+      merged.set(item.id, { ...best, providers: [...new Set([...(previous?.providers || []), ...(item.providers || [item.provider])])].filter(Boolean) });
     }
   }
-  return [...merged.values()].sort((a, b) => (b.seeders ?? -1) - (a.seeders ?? -1));
+  const names = engine === 'knaben' ? ['Knaben'] : engine === 'torrentscsv' ? ['Torrents-CSV'] : ['Knaben', 'Torrents-CSV'];
+  return { items: [...merged.values()].sort((a, b) => (b.seeders ?? -1) - (a.seeders ?? -1)),
+    sources: results.map((result, index) => ({ name: names[index], state: result.status === 'fulfilled' ? 'complete' : 'error', count: result.status === 'fulfilled' ? result.value.length : 0 })) };
 }

@@ -14,7 +14,7 @@ files = [root/'plugin.json', root/'index.js', root/'LICENSE', root/'NOTICE', roo
 with zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
     for file in files:
         if file.name == 'index.js' and file.parent == root:
-            modules = [root/'src/magnet.js', root/'src/providers.js', root/'src/store.js', root/'index.js']
+            modules = [root/'src/magnet.js', root/'src/media.js', root/'src/providers.js', root/'src/store.js', root/'src/library.js', root/'index.js']
             bundled = '\n'.join(re.sub(r'^import .+?;\n', '', module.read_text(), flags=re.MULTILINE) for module in modules)
             archive.writestr('index.js', bundled)
         else: archive.write(file, file.relative_to(root))

@@ -1,8 +1,10 @@
 // 收藏使用宿主隔离存储；搜索缓存有数量上限，下载内容由宿主管理。
 import { parseMagnet, sizeText } from './magnet.js';
+import { parseMediaLink } from './media.js';
 
 export const favorites = () => host.storage.get('favorites') || {};
 export const catalog = () => host.storage.get('catalog') || {};
+export const resourceFolders = () => host.storage.get('resourceFolders') || [];
 
 export function remember(items) {
   const entries = new Map(items.map((item) => [item.id, item]));
@@ -11,8 +13,9 @@ export function remember(items) {
 }
 
 export function resource(id) {
-  const value = favorites()[id] || catalog()[id];
-  if (!value || !parseMagnet(value.magnet)) throw new Error('此资源记录不存在，请重新搜索');
+  const value = favorites()[id] || catalog()[id] || resourceFolders().flatMap(folder => folder.items || []).find(item => item.id === id)
+    || (host.storage.get('resourcePlaybackHistory') || []).find(entry => entry.resourceId === id)?.resourceItem;
+  if (!value || !(parseMagnet(value.magnet) || parseMediaLink(value.url))) throw new Error('此资源记录不存在，请重新搜索');
   return value;
 }
 
@@ -21,7 +24,9 @@ export function toTrack(item) {
     id: item.id, name: item.name, duration: 0,
     artists: [{ id: 'resource-index', name: item.provider || '本地资源' }],
     album: { id: 'bittorrent', name: '磁力资源' },
-    resourceType: item.resourceType || 'other', resourceUrl: item.magnet,
+    resourceType: item.resourceType || 'other', resourceUrl: item.magnet || item.url,
+    resourceSize: item.size, resourceSeeders: item.seeders, resourceSources: item.providers || [item.provider].filter(Boolean),
+    resourceTransport: item.transport || 'torrent',
     description: `${sizeText(item.size)}${item.seeders === undefined ? '' : ` · 做种 ${item.seeders}`}${item.state ? ` · ${stateText(item.state)}` : ''}`,
   };
 }

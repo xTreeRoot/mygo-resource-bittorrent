@@ -2,6 +2,8 @@
 import { parseMagnet } from './src/magnet.js';
 import { searchProviders } from './src/providers.js';
 import { catalog, favorites, remember, resource, toTrack } from './src/store.js';
+import { parseMediaLink, mediaType, mediaExtension, parseResourceFileID, localFileURL } from './src/media.js';
+import { performResourceLibrary, resourceLibrarySnapshot, recordResourceSearch, resolveResourceFile, recordResourcePlayback } from './src/library.js';
 
 const pageSize = 20;
 const searches = new Map();
@@ -12,34 +14,49 @@ function slice(items, offset) {
   return { tracks: items.slice(offset, nextOffset).map(toTrack), more: nextOffset < items.length, nextOffset };
 }
 
-export async function search({ query, kind = 'tracks', offset = 0 }) {
+export async function search({ query, kind = 'tracks', offset = 0, resourceType = 'all', sort = 'seeders', source = 'all', hideNoSeeders = false, refresh = false }) {
   if (!['tracks', 'resources'].includes(kind)) return { tracks: [], more: false };
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('无效的分页偏移');
   const text = String(query || '').trim();
   if (!text) return { tracks: [], more: false };
-  if (/^magnet:/i.test(text)) {
-    const item = parseMagnet(text);
+  if (/^(magnet:|https:\/\/)/i.test(text)) {
+    const item = parseMagnet(text) || parseMediaLink(text);
     if (!item) throw new Error('磁力链接缺少有效的资源哈希，请粘贴完整链接');
     remember([item]);
-    return { tracks: offset === 0 ? [toTrack(item)] : [], more: false };
+    if (offset === 0) recordResourceSearch(text, item);
+    return { tracks: offset === 0 ? [toTrack(item)] : [], more: false, total: 1 };
   }
   const engine = host.setting('searchEngine') || 'all';
   const key = `${engine}:${text}`;
   if (offset === 0) {
-    const items = await searchProviders(text, engine);
-    remember(items); searches.set(key, items);
+    recordResourceSearch(text);
+    if (refresh || !searches.has(key) || Date.now() - searches.get(key).at > 5 * 60 * 1000) {
+      const report = await searchProviders(text, engine);
+      remember(report.items); searches.set(key, { ...report, at: Date.now() });
+    }
     while (searches.size > 4) searches.delete(searches.keys().next().value);
   }
   if (!searches.has(key)) throw new Error('这次搜索已过期，请重新搜索');
-  return slice(searches.get(key), offset);
+  if (!['all', 'music', 'video', 'mixed', 'image', 'book', 'software', 'other'].includes(resourceType)) throw new Error('资源类型无效');
+  if (!['seeders', 'size', 'name'].includes(sort)) throw new Error('排序方式无效');
+  if (!['all', 'Knaben', 'Torrents-CSV'].includes(source)) throw new Error('搜索源筛选无效');
+  const report = searches.get(key);
+  const items = report.items.filter(item => (resourceType === 'all' || item.resourceType === resourceType)
+    && (source === 'all' || (item.providers || [item.provider]).includes(source)) && (!hideNoSeeders || item.seeders !== 0));
+  items.sort(sort === 'size' ? (a, b) => (a.size ?? Infinity) - (b.size ?? Infinity) : sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : (a, b) => (b.seeders ?? -1) - (a.seeders ?? -1));
+  return { ...slice(items, offset), total: items.length, resourceSources: report.sources,
+    warnings: report.sources.filter(item => item.state === 'error').map(item => `${item.name} 暂不可用，已显示其他来源的结果`) };
 }
 
 export const searchResources = search;
 
 export function home() {
-  return { title: '磁力资源', sections: [{ links: [
-    { title: '下载任务', page: 'downloads' }, { title: '本地收藏', page: 'favorites' },
-  ] }] };
+  const library = resourceLibrarySnapshot();
+  return { title: '磁力资源', sections: [
+    { title: '搜索历史', links: library.searchHistory.slice(0, 8).map(entry => ({ title: entry.label, page: 'search:' + encodeURIComponent(entry.query) })) },
+    { title: '我的目录', links: library.folders.map(folder => ({ title: folder.name, subtitle: `${folder.resources.length} 条资源`, page: 'folder:' + folder.id })) },
+    { title: '最近收藏', tracks: library.favorites.slice(0, 6), morePage: 'favorites', empty: '搜索资源后可以收藏到本机' },
+  ] };
 }
 
 async function torrent(options) {
@@ -48,29 +65,77 @@ async function torrent(options) {
 }
 
 export async function browse({ page }) {
+  if (page.startsWith('search:')) return { title: '搜索结果', sections: [{ tracks: (await search({ query: decodeURIComponent(page.slice(7)) })).tracks }] };
+  if (page === 'folders') return { title: '我的目录', sections: [{ links: resourceLibrarySnapshot().folders.map(folder => ({ title: folder.name, page: 'folder:' + folder.id })) }] };
+  if (page.startsWith('folder:')) {
+    const folder = resourceLibrarySnapshot().folders.find(item => item.id === page.slice(7));
+    if (!folder) throw new Error('目录不存在');
+    return { title: folder.name, sections: [{ tracks: folder.resources, empty: '目录中还没有资源' }] };
+  }
+  if (page === 'watch-history') return { title: '观看历史', sections: [{ tracks: resourceLibrarySnapshot().playbackHistory.map(entry => entry.track), empty: '播放资源后可以在这里继续观看' }] };
   if (page === 'favorites') return { title: '本地收藏', sections: [{ tracks: Object.values(favorites()).map(toTrack), empty: '还没有收藏的资源' }] };
   if (page !== 'downloads') throw new Error('资源页面不存在');
+  return { title: '下载任务', sections: [{ tracks: (await resourceDownloads()).map(entry => entry.resource), empty: '还没有下载任务' }] };
+}
+
+async function resourceDownloads() {
   const tasks = await torrent({ action: 'list' });
   if (!Array.isArray(tasks)) throw new Error('下载任务返回格式错误');
-  const items = tasks.flatMap((task) => {
+  const identifiers = host.storage.get('engineIds') || {};
+  const entries = tasks.flatMap((task) => {
     const magnet = parseMagnet(task.magnet);
     if (!magnet) return [];
-    return [{ ...catalog()[magnet.id], ...magnet, name: task.name || catalog()[magnet.id]?.name || magnet.name, size: task.size, state: task.state }];
+    identifiers[magnet.id] = task.id;
+    const item = { ...catalog()[magnet.id], ...magnet, name: task.name || catalog()[magnet.id]?.name || magnet.name, size: task.size, state: task.state };
+    remember([item]);
+    return [{ resource: toTrack(item), state: { ...task, transport: 'torrent', files: task.files.map(file => ({ ...file, mediaType: mediaType(file.name) })) } }];
   });
-  remember(items);
-  return { title: '下载任务', sections: [{ tracks: items.map(toTrack), empty: '还没有下载任务' }] };
+  host.storage.set('engineIds', identifiers);
+  return entries;
 }
 
 export async function resourceAction({ id, action }) {
   if (!['inspect', 'status', 'start', 'pause', 'resume'].includes(action)) throw new Error('不支持的资源操作');
   const item = resource(id);
+  if (item.transport === 'stream') {
+    if (!['inspect', 'status'].includes(action)) throw new Error('这个资源可直接播放，无需创建 BT 下载任务');
+    return { id: item.id, name: item.name, state: 'ready', transport: 'stream', files: [{ index: 0, name: item.name, mediaType: item.resourceType, url: item.url, size: 0, downloaded: 0 }] };
+  }
   const identifiers = host.storage.get('engineIds') || {};
   const request = ['inspect', 'start'].includes(action) ? { action, magnet: item.magnet } : { action, id: identifiers[id] || id };
   const state = await torrent(request);
   if (!state || typeof state.id !== 'string' || !Array.isArray(state.files)) throw new Error('下载组件返回格式错误');
   identifiers[id] = state.id;
   host.storage.set('engineIds', identifiers);
-  return { ...state, name: state.name || item.name };
+  return { ...state, transport: 'torrent', name: state.name || item.name, files: state.files.map(file => ({ ...file, mediaType: mediaType(file.name) })) };
+}
+
+export async function resourceLibrary(input = {}) {
+  return await performResourceLibrary(input, { search, resourceAction, downloads: resourceDownloads });
+}
+
+async function resolvePlayableResource(id) {
+  const file = parseResourceFileID(id);
+  if (!file) throw new Error('请选择资源里的一个音频或视频文件');
+  return await resolveResourceFile(file.parentID, file.index, { resourceAction });
+}
+
+export async function track({ id }) { return (await resolvePlayableResource(id)).track; }
+
+export async function stream({ id }) {
+  const value = await resolvePlayableResource(id);
+  return { url: value.file.url || localFileURL(value.file.path), decoder: 'universal', type: mediaExtension(value.file.name), size: value.file.size || 0 };
+}
+
+export async function video({ id }) {
+  const value = await resolvePlayableResource(id);
+  if (value.file.mediaType !== 'video') throw new Error('这个文件不包含视频');
+  return { url: value.file.url || localFileURL(value.file.path), decoder: 'universal', type: mediaExtension(value.file.name) };
+}
+
+export async function played({ id }) {
+  const value = await resolvePlayableResource(id);
+  recordResourcePlayback({ id, track: value.track });
 }
 
 export function account() { return { id: 'local', name: '本地收藏' }; }

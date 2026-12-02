@@ -1,0 +1,27 @@
+{
+  "id": "bittorrent",
+  "name": "磁力资源",
+  "version": "0.1.0",
+  "main": "index.js",
+  "playback": "stream",
+  "minAppVersion": "0.1.29",
+  "permissions": {
+    "network": ["api.knaben.org", "torrents-csv.com"],
+    "torrent": true
+  },
+  "settings": [{
+    "key": "searchEngine",
+    "label": "搜索源",
+    "type": "select",
+    "options": [
+      {"value": "all", "label": "聚合搜索"},
+      {"value": "knaben", "label": "Knaben"},
+      {"value": "torrentscsv", "label": "Torrents-CSV"}
+    ]
+  }],
+  "navigation": [
+    {"builtin": "home"},
+    {"title": "下载任务", "page": "downloads", "icon": "note"},
+    {"title": "本地收藏", "page": "favorites", "icon": "heart", "placement": "personal"}
+  ]
+}

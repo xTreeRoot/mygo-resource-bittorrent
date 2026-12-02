@@ -1,0 +1,12 @@
+{
+  "name": "mygo-resource-bittorrent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "npm test && python3 scripts/package.py",
+    "smoke": "node scripts/smoke.js"
+  }
+}

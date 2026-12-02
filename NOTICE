@@ -1,0 +1,12 @@
+搜索适配参考并改写自 Kaos599/Maglev 的以下文件：
+utils/search/providers/knaben.ts
+utils/search/providers/torrentscsv.ts
+utils/search/magnet.ts
+https://github.com/Kaos599/Maglev
+
+Maglev 原项目依据 GNU GPL version 3 发布。本插件同样依据 GPL-3.0-or-later 发布。
+这是适配山海插件合同的独立实现，保留原项目署名和许可证，不代表原作者对本插件的审核或背书。
+
+BT 引擎由宿主提供，不包含在本插件 ZIP 内。
+
+参考版本：Kaos599/Maglev 242c8d0864be8289266457ecc1b5caa835dedfd8。

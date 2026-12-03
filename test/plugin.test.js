@@ -85,3 +85,19 @@ test('a failed search source preserves the other and all failures remain visible
     await assert.rejects(plugin.search({ query: 'all offline' }), /资源搜索失败/);
   } finally { globalThis.fetch = previous; }
 });
+
+
+test('removing a task uses the engine identifier and preserves favorites and catalog', async () => {
+  const original = host.torrent;
+  try {
+    await plugin.search({ query: magnet });
+    plugin.like({ id: hash, on: true });
+    await plugin.resourceAction({ id: hash, action: 'inspect' });
+    host.torrent = async options => { assert.deepEqual(options, { action: 'remove', id: 'engine-id' }); return { removed: true }; };
+    const removed = await plugin.resourceAction({ id: hash, action: 'remove' });
+    assert.equal(removed.state, 'removed'); assert.deepEqual(removed.files, []);
+    assert.equal(storage.get('engineIds')[hash], undefined);
+    assert.equal(plugin.isLiked({ ids: [hash] })[hash], true);
+    assert.equal((await plugin.search({ query: magnet })).tracks[0].id, hash);
+  } finally { host.torrent = original; }
+});

@@ -95,7 +95,7 @@ async function resourceDownloads() {
 }
 
 export async function resourceAction({ id, action }) {
-  if (!['inspect', 'status', 'start', 'pause', 'resume'].includes(action)) throw new Error('不支持的资源操作');
+  if (!['inspect', 'status', 'start', 'pause', 'resume', 'remove'].includes(action)) throw new Error('不支持的资源操作');
   const item = resource(id);
   if (item.transport === 'stream') {
     if (!['inspect', 'status'].includes(action)) throw new Error('这个资源可直接播放，无需创建 BT 下载任务');
@@ -104,6 +104,12 @@ export async function resourceAction({ id, action }) {
   const identifiers = host.storage.get('engineIds') || {};
   const request = ['inspect', 'start'].includes(action) ? { action, magnet: item.magnet } : { action, id: identifiers[id] || id };
   const state = await torrent(request);
+  if (action === 'remove') {
+    if (state?.removed !== true) throw new Error('下载任务未删除');
+    delete identifiers[id];
+    host.storage.set('engineIds', identifiers);
+    return { id, state: 'removed', transport: 'torrent', files: [] };
+  }
   if (!state || typeof state.id !== 'string' || !Array.isArray(state.files)) throw new Error('下载组件返回格式错误');
   identifiers[id] = state.id;
   host.storage.set('engineIds', identifiers);

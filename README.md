@@ -16,3 +16,5 @@ npm run package
 开发参考：iTorrent、arvidn/libtorrent、LibreTorrent、libtorrent4j，以及 Maglev 的搜索适配实现。公开站点的可用性需要单独实网验证，离线契约测试不等于全部资源站点在线。
 
 播放解码由新版宿主的 libVLC / VLCKit 提供，插件不携带原生库。BT 边下边播和投屏未实现。三端入口与协议见山海仓库的资源库文档。
+
+删除下载任务会停止并移除任务记录，已经下载的文件会保留；收藏和目录不受影响。

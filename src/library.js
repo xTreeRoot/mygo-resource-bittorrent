@@ -38,10 +38,14 @@ function undoResourceLibrary() {
 }
 
 export function resourceLibrarySnapshot() {
-  const folders = resourceFolders();
+  const folders = resourceFolders(), stored = catalog();
+  const latestTrack = item => toTrack(stored[item.id] || item);
   return {
-    searchHistory: listValue('resourceSearchHistory'), favorites: Object.values(favorites()).map(toTrack),
-    folders: folders.map(folder => ({ id: folder.id, name: folder.name, createdAt: folder.createdAt, resources: folder.items.map(toTrack) })),
+    searchHistory: listValue('resourceSearchHistory').map(entry => {
+      const item = parseMagnet(entry.query);
+      return item && stored[item.id] ? { ...entry, label: stored[item.id].name } : entry;
+    }), favorites: Object.values(favorites()).map(latestTrack),
+    folders: folders.map(folder => ({ id: folder.id, name: folder.name, createdAt: folder.createdAt, resources: folder.items.map(latestTrack) })),
     playbackHistory: listValue('resourcePlaybackHistory'), undoAvailable: !!host.storage.get('resourceUndo'),
   };
 }

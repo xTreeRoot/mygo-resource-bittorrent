@@ -20,9 +20,9 @@ export async function search({ query, kind = 'tracks', offset = 0, resourceType 
   const text = String(query || '').trim();
   if (!text) return { tracks: [], more: false };
   if (/^(magnet:|https:\/\/)/i.test(text)) {
-    const item = parseMagnet(text) || parseMediaLink(text);
-    if (!item) throw new Error('磁力链接缺少有效的资源哈希，请粘贴完整链接');
-    remember([item]);
+    const parsed = parseMagnet(text) || parseMediaLink(text);
+    if (!parsed) throw new Error('磁力链接缺少有效的资源哈希，请粘贴完整链接');
+    const [item] = remember([parsed]);
     if (offset === 0) recordResourceSearch(text, item);
     return { tracks: offset === 0 ? [toTrack(item)] : [], more: false, total: 1 };
   }
@@ -82,15 +82,24 @@ async function resourceDownloads() {
   const tasks = await torrent({ action: 'list' });
   if (!Array.isArray(tasks)) throw new Error('下载任务返回格式错误');
   const identifiers = host.storage.get('engineIds') || {};
+  const stored = catalog(), updates = [];
   const entries = tasks.flatMap((task) => {
     const magnet = parseMagnet(task.magnet);
     if (!magnet) return [];
     identifiers[magnet.id] = task.id;
-    const item = { ...catalog()[magnet.id], ...magnet, name: task.name || catalog()[magnet.id]?.name || magnet.name, size: task.size, state: task.state };
-    remember([item]);
-    return [{ resource: toTrack(item), state: { ...task, transport: 'torrent', files: task.files.map(file => ({ ...file, mediaType: mediaType(file.name) })) } }];
+    const previous = stored[magnet.id];
+    const files = task.files.map(file => ({ ...file, mediaType: mediaType(file.name) }));
+    const resolved = files.length > 0 && typeof task.name === 'string' && task.name.trim();
+    const kinds = [...new Set(files.map(file => file.mediaType).filter(kind => ['music', 'video'].includes(kind)))];
+    const item = { ...previous, ...magnet, name: resolved ? task.name : previous?.name || magnet.name,
+      namePending: resolved ? false : previous?.namePending ?? magnet.namePending,
+      size: task.size ?? previous?.size, state: task.state,
+      resourceType: kinds.length > 1 ? 'mixed' : kinds[0] || previous?.resourceType || 'other' };
+    updates.push(item);
+    return [{ resource: toTrack(item), state: { ...task, transport: 'torrent', files } }];
   });
-  host.storage.set('engineIds', identifiers);
+  if (updates.length) remember(updates);
+  if (JSON.stringify(host.storage.get('engineIds') || {}) !== JSON.stringify(identifiers)) host.storage.set('engineIds', identifiers);
   return entries;
 }
 
@@ -111,9 +120,17 @@ export async function resourceAction({ id, action }) {
     return { id, state: 'removed', transport: 'torrent', files: [] };
   }
   if (!state || typeof state.id !== 'string' || !Array.isArray(state.files)) throw new Error('下载组件返回格式错误');
-  identifiers[id] = state.id;
-  host.storage.set('engineIds', identifiers);
-  return { ...state, transport: 'torrent', name: state.name || item.name, files: state.files.map(file => ({ ...file, mediaType: mediaType(file.name) })) };
+  if (identifiers[id] !== state.id) {
+    identifiers[id] = state.id;
+    host.storage.set('engineIds', identifiers);
+  }
+  const files = state.files.map(file => ({ ...file, mediaType: mediaType(file.name) }));
+  if (files.length && typeof state.name === 'string' && state.name.trim()) {
+    const kinds = [...new Set(files.map(file => file.mediaType).filter(kind => ['music', 'video'].includes(kind)))];
+    remember([{ ...item, name: state.name, namePending: false, size: state.size ?? item.size,
+      resourceType: kinds.length > 1 ? 'mixed' : kinds[0] || item.resourceType || 'other' }]);
+  }
+  return { ...state, transport: 'torrent', name: files.length ? state.name || item.name : item.name, files };
 }
 
 export async function resourceLibrary(input = {}) {

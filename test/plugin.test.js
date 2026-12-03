@@ -101,3 +101,38 @@ test('removing a task uses the engine identifier and preserves favorites and cat
     assert.equal((await plugin.search({ query: magnet })).tracks[0].id, hash);
   } finally { host.torrent = original; }
 });
+
+
+test('metadata updates names, mixed files and saved copies without starting payload or rewriting unchanged snapshots', async () => {
+  storage.clear(); operations.length = 0;
+  const original = host.torrent, set = host.storage.set;
+  const bare = `magnet:?xt=urn:btih:${hash}`;
+  let writes = 0;
+  host.storage.set = (key, value) => { writes++; set(key, value); };
+  try {
+    const initial = await plugin.search({ query: bare });
+    assert.match(initial.tracks[0].name, /正在解析/);
+    plugin.like({ id: hash, on: true });
+    await plugin.resourceLibrary({ action: 'createFolder', name: '保存的目录', resourceId: hash });
+    const task = { id: 'native-id', name: '真实资源合集', magnet: bare, state: 'ready', size: 300,
+      files: [{ index: 0, name: '视频.mkv', size: 200, downloaded: 0 }, { index: 1, name: '音乐.flac', size: 100, downloaded: 0 }] };
+    host.torrent = async options => { operations.push(options); return options.action === 'list' ? [task] : task; };
+    const resolved = await plugin.resourceAction({ id: hash, action: 'inspect' });
+    assert.equal(resolved.name, task.name);
+    assert.deepEqual(resolved.files.map(file => file.mediaType), ['video', 'music']);
+    assert.equal((await plugin.search({ query: bare })).tracks[0].name, task.name);
+    const snapshot = await plugin.resourceLibrary();
+    assert.equal(snapshot.favorites[0].name, task.name);
+    assert.equal(snapshot.folders[0].resources[0].name, task.name);
+    assert.equal(snapshot.searchHistory[0].label, task.name);
+    assert.equal(snapshot.favorites[0].resourceType, 'mixed');
+    await plugin.resourceLibrary({ action: 'downloads' });
+    writes = 0;
+    await plugin.resourceLibrary({ action: 'downloads' });
+    assert.equal(writes, 0, 'unchanged polling must not rewrite storage');
+    storage.set('catalog', {});
+    assert.equal(plugin.liked().tracks[0].name, task.name);
+    assert.equal((await plugin.resourceLibrary()).folders[0].resources[0].name, task.name);
+    assert.ok(operations.every(operation => ['inspect', 'list'].includes(operation.action)));
+  } finally { host.torrent = original; host.storage.set = set; }
+});

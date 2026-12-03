@@ -27,7 +27,7 @@ export function parseMagnet(value) {
       if (v2 && !id) id = v2[1].toLowerCase();
     }
   } catch { return null; }
-  return id ? { id, magnet: value, name: name || `磁力资源 ${id.slice(0, 12)}` } : null;
+  return id ? { id, magnet: value, name: name || "正在解析磁力信息…", namePending: !name } : null;
 }
 
 export function makeMagnet(hash, name) {

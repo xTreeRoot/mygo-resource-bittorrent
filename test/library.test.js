@@ -137,3 +137,41 @@ test('native resource library searches normalize empty filters to all resources'
     assert.equal(result.searchHistory[0].query, 'native-resource-hub');
   } finally { globalThis.fetch = previous; }
 });
+
+test('selected files remain independent of their siblings, whole-resource pins, and search cache', async () => {
+  const song = resourceFileID(hash, 0), cover = resourceFileID(hash, 2);
+  await plugin.search({ query: magnet });
+  plugin.like({ id: hash, on: true });
+  let library = await plugin.resourceLibrary({ action: 'favoriteFiles', resourceId: hash, fileIndices: [0, 2, 0] });
+  assert.equal(library.supportsFileSelection, true);
+  assert.deepEqual(library.favorites.map(track => track.id), [hash, song, cover]);
+  library = await plugin.resourceLibrary({ action: 'createFolder', name: '所选文件', resourceId: hash, fileIndices: [2] });
+  const id = library.folders[0].id;
+  assert.deepEqual(library.folders[0].resources.map(track => track.id), [cover]);
+  library = await plugin.resourceLibrary({ action: 'addToFolder', id, resourceId: hash, fileIndices: [0, 2] });
+  assert.deepEqual(library.folders[0].resources.map(track => track.id), [cover, song]);
+  plugin.like({ id: hash, on: false });
+  values.set('catalog', {});
+  const state = await plugin.resourceAction({ id: song, action: 'inspect' });
+  assert.deepEqual(state.files.map(file => file.index), [0]);
+  assert.equal(state.name, 'song.flac');
+  assert.equal(state.size, 100);
+  files[1].path = '/sandbox/torrent/downloads/task/making-of.mkv';
+  const playback = await plugin.resourceLibrary({ action: 'playFile', resourceId: song });
+  assert.deepEqual(playback.queue.map(track => track.id), [song]);
+  assert.equal(playback.playable.id, song);
+  library = await plugin.resourceLibrary({ action: 'removeFromFolder', id, resourceId: song });
+  assert.deepEqual(library.folders[0].resources.map(track => track.id), [cover]);
+  assert.deepEqual(library.favorites.map(track => track.id), [song, cover]);
+  assert.ok(requests.every(request => request.action === 'inspect'));
+  assert.ok(!JSON.stringify(values.get('favorites')).includes('/sandbox/'));
+});
+
+test('an invalid selection cannot partially favorite files or create a whole-resource folder', async () => {
+  await plugin.search({ query: magnet });
+  await assert.rejects(plugin.resourceLibrary({ action: 'favoriteFiles', resourceId: hash, fileIndices: [0, 42] }), /不在列表/);
+  await assert.rejects(plugin.resourceLibrary({ action: 'createFolder', name: '空选择', resourceId: hash, fileIndices: [] }), /有效的文件/);
+  const library = await plugin.resourceLibrary();
+  assert.deepEqual(library.favorites, []);
+  assert.deepEqual(library.folders, []);
+});

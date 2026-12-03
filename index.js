@@ -64,6 +64,14 @@ async function torrent(options) {
   return await host.torrent(options);
 }
 
+function resourceFiles(files) {
+  return files.map(file => {
+    const kind = mediaType(file.name);
+    return { ...file, mediaType: kind, streamable: host.capabilities?.torrentStreaming === true
+      && file.streamable === true && mediaExtension(file.name) !== 'm3u8' && (kind === 'music' || kind === 'video') };
+  });
+}
+
 export async function browse({ page }) {
   if (page.startsWith('search:')) return { title: '搜索结果', sections: [{ tracks: (await search({ query: decodeURIComponent(page.slice(7)) })).tracks }] };
   if (page === 'folders') return { title: '我的目录', sections: [{ links: resourceLibrarySnapshot().folders.map(folder => ({ title: folder.name, page: 'folder:' + folder.id })) }] };
@@ -78,6 +86,16 @@ export async function browse({ page }) {
   return { title: '下载任务', sections: [{ tracks: (await resourceDownloads()).map(entry => entry.resource), empty: '还没有下载任务' }] };
 }
 
+// 元数据与本地核对阶段不冒充下载进度，等待超时只给轻提示。
+function transferFeedback(state) {
+  let message = state.message || '';
+  if (state.state === 'restoring') message = '已发现本地文件，正在恢复文件列表；原文件会保留';
+  if (['metadata', 'restoring'].includes(state.state) && state.metadataWaitSeconds >= 20) {
+    message += (message ? '。' : '') + '暂未获取到名称和文件列表，仍在尝试，可稍后重新解析';
+  }
+  return { ...state, message };
+}
+
 async function resourceDownloads() {
   const tasks = await torrent({ action: 'list' });
   if (!Array.isArray(tasks)) throw new Error('下载任务返回格式错误');
@@ -88,7 +106,7 @@ async function resourceDownloads() {
     if (!magnet) return [];
     identifiers[magnet.id] = task.id;
     const previous = stored[magnet.id];
-    const files = task.files.map(file => ({ ...file, mediaType: mediaType(file.name) }));
+    const files = resourceFiles(task.files);
     const resolved = files.length > 0 && typeof task.name === 'string' && task.name.trim();
     const kinds = [...new Set(files.map(file => file.mediaType).filter(kind => ['music', 'video'].includes(kind)))];
     const item = { ...previous, ...magnet, name: resolved ? task.name : previous?.name || magnet.name,
@@ -96,7 +114,7 @@ async function resourceDownloads() {
       size: task.size ?? previous?.size, state: task.state,
       resourceType: kinds.length > 1 ? 'mixed' : kinds[0] || previous?.resourceType || 'other' };
     updates.push(item);
-    return [{ resource: toTrack(item), state: { ...task, transport: 'torrent', files } }];
+    return [{ resource: toTrack(item), state: { ...transferFeedback(task), transport: 'torrent', files } }];
   });
   if (updates.length) remember(updates);
   if (JSON.stringify(host.storage.get('engineIds') || {}) !== JSON.stringify(identifiers)) host.storage.set('engineIds', identifiers);
@@ -105,6 +123,14 @@ async function resourceDownloads() {
 
 export async function resourceAction({ id, action }) {
   if (!['inspect', 'status', 'start', 'pause', 'resume', 'remove'].includes(action)) throw new Error('不支持的资源操作');
+  const selection = parseResourceFileID(id);
+  if (selection) {
+    if (action === 'remove') throw new Error('请在下载列表删除原资源任务');
+    const state = await resourceAction({ id: selection.parentID, action });
+    const files = state.files.filter(file => file.index === selection.index);
+    return { ...state, size: files[0]?.size, name: files[0]?.name.split(/[\\/]/).pop(), files };
+  }
+
   const item = resource(id);
   if (item.transport === 'stream') {
     if (!['inspect', 'status'].includes(action)) throw new Error('这个资源可直接播放，无需创建 BT 下载任务');
@@ -124,13 +150,13 @@ export async function resourceAction({ id, action }) {
     identifiers[id] = state.id;
     host.storage.set('engineIds', identifiers);
   }
-  const files = state.files.map(file => ({ ...file, mediaType: mediaType(file.name) }));
+  const files = resourceFiles(state.files);
   if (files.length && typeof state.name === 'string' && state.name.trim()) {
     const kinds = [...new Set(files.map(file => file.mediaType).filter(kind => ['music', 'video'].includes(kind)))];
     remember([{ ...item, name: state.name, namePending: false, size: state.size ?? item.size,
       resourceType: kinds.length > 1 ? 'mixed' : kinds[0] || item.resourceType || 'other' }]);
   }
-  return { ...state, transport: 'torrent', name: files.length ? state.name || item.name : item.name, files };
+  return { ...transferFeedback(state), transport: 'torrent', name: files.length ? state.name || item.name : item.name, files };
 }
 
 export async function resourceLibrary(input = {}) {
@@ -145,15 +171,23 @@ async function resolvePlayableResource(id) {
 
 export async function track({ id }) { return (await resolvePlayableResource(id)).track; }
 
+async function playbackURL({ file, state }) {
+  if (file.url) return file.url;
+  if (file.path) return localFileURL(file.path);
+  const result = await torrent({ action: 'stream', id: state.id, index: file.index });
+  if (typeof result?.url !== 'string' || !result.url) throw new Error('无法启动边下边播，请稍后重试');
+  return result.url;
+}
+
 export async function stream({ id }) {
   const value = await resolvePlayableResource(id);
-  return { url: value.file.url || localFileURL(value.file.path), decoder: 'universal', type: mediaExtension(value.file.name), size: value.file.size || 0 };
+  return { url: await playbackURL(value), decoder: 'universal', type: mediaExtension(value.file.name), size: value.file.size || 0 };
 }
 
 export async function video({ id }) {
   const value = await resolvePlayableResource(id);
   if (value.file.mediaType !== 'video') throw new Error('这个文件不包含视频');
-  return { url: value.file.url || localFileURL(value.file.path), decoder: 'universal', type: mediaExtension(value.file.name) };
+  return { url: await playbackURL(value), decoder: 'universal', type: mediaExtension(value.file.name) };
 }
 
 export async function played({ id }) {
@@ -164,6 +198,7 @@ export async function played({ id }) {
 export function account() { return { id: 'local', name: '本地收藏' }; }
 
 export function like({ id, on }) {
+  if (on && parseResourceFileID(id)) return resourceLibrary({ action: 'favoriteFiles', resourceId: id });
   const all = favorites();
   if (on) all[id] = resource(id);
   else delete all[id];

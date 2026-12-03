@@ -55,6 +55,37 @@ test('inspect does not start payload and later status uses the engine task ID', 
   await assert.rejects(plugin.resourceAction({ id: hash, action: 'deleteFiles' }), /不支持/);
 });
 
+test('partial media stays passive until playback asks for the selected native file', async () => {
+  const original = host.torrent;
+  storage.clear(); operations.length = 0;
+  await plugin.search({ query: magnet });
+  host.capabilities.torrentStreaming = true;
+  host.torrent = async input => {
+    operations.push(input);
+    if (input.action === 'stream') return { url: 'http://127.0.0.1:9876/_mbbt/token/media.mkv' };
+    return { id: 'native-id', state: 'downloading', files: [
+      { index: 2, name: 'sample.mkv', size: 1024, downloaded: 32, streamable: true },
+      { index: 3, name: 'readme.txt', size: 24, downloaded: 0, streamable: true },
+      { index: 4, name: 'completed.flac', size: 32, downloaded: 32, path: '/test/music.flac', streamable: true },
+    ] };
+  };
+  try {
+    const result = await plugin.resourceLibrary({ action: 'playFile', resourceId: hash, fileIndex: 2 });
+    assert.deepEqual(result.queue.map(track => track.resourceFileIndex), [2, 4]);
+    assert.deepEqual(operations.map(op => op.action), ['inspect']);
+    const video = await plugin.video({ id: result.playable.id });
+    assert.match(video.url, /_mbbt/);
+    assert.deepEqual(operations.at(-1), { action: 'stream', id: 'native-id', index: 2 });
+    assert.equal((await plugin.stream({ id: result.queue[1].id })).url, 'file:///test/music.flac');
+    assert.equal(operations.filter(operation => operation.action === 'stream').length, 1);
+    delete host.capabilities.torrentStreaming;
+    await assert.rejects(plugin.video({ id: result.playable.id }), /尚未下载完成/);
+  } finally {
+    delete host.capabilities.torrentStreaming;
+    host.torrent = original;
+  }
+});
+
 test('search aggregates deduplicated sources and pages a stable snapshot', async () => {
   const previous = globalThis.fetch;
   let requests = 0;
@@ -135,4 +166,38 @@ test('metadata updates names, mixed files and saved copies without starting payl
     assert.equal((await plugin.resourceLibrary()).folders[0].resources[0].name, task.name);
     assert.ok(operations.every(operation => ['inspect', 'list'].includes(operation.action)));
   } finally { host.torrent = original; host.storage.set = set; }
+});
+
+test('slow metadata gives non-blocking feedback and keeps favorite/retry available', async () => {
+  const original = host.torrent;
+  try {
+    await plugin.search({ query: magnet });
+    let seconds = 19;
+    host.torrent = async () => ({ id: 'engine-id', state: 'metadata', metadataWaitSeconds: seconds, files: [], magnet });
+    assert.equal((await plugin.resourceAction({ id: hash, action: 'inspect' })).message, '');
+    seconds = 20;
+    assert.match((await plugin.resourceAction({ id: hash, action: 'status' })).message, /暂未获取到名称和文件列表，仍在尝试/);
+    plugin.like({ id: hash, on: true });
+    assert.equal(plugin.isLiked({ ids: [hash] })[hash], true);
+    assert.match((await plugin.resourceAction({ id: hash, action: 'inspect' })).message, /仍在尝试/);
+    const waiting = await host.torrent();
+    host.torrent = async ({ action }) => action === 'list' ? [waiting] : waiting;
+    const entries = (await plugin.resourceLibrary({ action: 'downloads' })).downloads;
+    assert.match(entries[0].state.message, /仍在尝试/);
+    host.torrent = async () => ({ id: 'engine-id', state: 'ready', name: 'Fixture', files: [{ index: 0, name: 'Fixture.mp4', size: 10, downloaded: 0 }] });
+    assert.equal((await plugin.resourceAction({ id: hash, action: 'status' })).message, '');
+  } finally { host.torrent = original; }
+});
+
+test('existing local files are reported as restoring and checking before complete', async () => {
+  const original = host.torrent;
+  try {
+    await plugin.search({ query: magnet });
+    host.torrent = async () => ({ id: 'engine-id', state: 'restoring', localBytes: 1500000000, metadataWaitSeconds: 21, files: [], magnet });
+    const state = await plugin.resourceAction({ id: hash, action: 'inspect' });
+    assert.equal(state.state, 'restoring'); assert.equal(state.localBytes, 1500000000);
+    assert.match(state.message, /已发现本地文件/);
+    host.torrent = async () => ({ id: 'engine-id', state: 'checking', checkProgress: .4, files: [], magnet });
+    assert.equal((await plugin.resourceAction({ id: hash, action: 'status' })).checkProgress, .4);
+  } finally { host.torrent = original; }
 });

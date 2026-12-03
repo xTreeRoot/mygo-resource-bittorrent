@@ -1,6 +1,6 @@
 {
   "name": "mygo-resource-bittorrent",
-  "version": "0.2.2",
+  "version": "0.2.4",
   "private": true,
   "type": "module",
   "license": "GPL-3.0-or-later",

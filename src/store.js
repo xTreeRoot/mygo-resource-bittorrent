@@ -1,6 +1,6 @@
 // 收藏使用宿主隔离存储；搜索缓存有数量上限，下载内容由宿主管理。
 import { parseMagnet, sizeText } from './magnet.js';
-import { parseMediaLink } from './media.js';
+import { parseMediaLink, toFileTrack } from './media.js';
 
 export const favorites = () => host.storage.get('favorites') || {};
 export const catalog = () => host.storage.get('catalog') || {};
@@ -36,13 +36,21 @@ export function remember(items) {
 }
 
 export function resource(id) {
-  const value = catalog()[id] || favorites()[id] || resourceFolders().flatMap(folder => folder.items || []).find(item => item.id === id)
-    || (host.storage.get('resourcePlaybackHistory') || []).find(entry => entry.resourceId === id)?.resourceItem;
+  let value = catalog()[id];
+  if (!value) {
+    const pinned = [...Object.values(favorites()), ...resourceFolders().flatMap(folder => folder.items)];
+    value = pinned.find(item => !item.file && item.id === id) || pinned.find(item => item.parent?.id === id)?.parent
+      || (host.storage.get('resourcePlaybackHistory') || []).find(entry => entry.resourceId === id)?.resourceItem;
+  }
   if (!value || !(parseMagnet(value.magnet) || parseMediaLink(value.url))) throw new Error('此资源记录不存在，请重新搜索');
   return value;
 }
 
 export function toTrack(item) {
+  if (item.file) {
+    return { ...toFileTrack(item.parent, item.file), resourceUrl: item.parent.magnet || item.parent.url,
+      resourceSize: item.file.size, resourceTransport: item.parent.transport || 'torrent' };
+  }
   return {
     id: item.id, name: item.name, duration: 0,
     artists: [{ id: 'resource-index', name: item.provider || '本地资源' }],
@@ -55,5 +63,5 @@ export function toTrack(item) {
 }
 
 export function stateText(state) {
-  return { metadata: '获取文件列表', ready: '等待下载', downloading: '正在下载', paused: '已暂停', complete: '已完成', error: '下载出错' }[state] || state;
+  return { saving: '正在保存到所选目录', saveError: '文件已下载，保存失败', metadata: '获取文件列表', restoring: '正在恢复本地文件', checking: '正在核对本地文件', ready: '等待下载', downloading: '正在下载', paused: '已暂停', complete: '已完成', error: '下载出错' }[state] || state;
 }

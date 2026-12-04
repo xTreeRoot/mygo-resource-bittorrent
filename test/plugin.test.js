@@ -55,6 +55,20 @@ test('inspect does not start payload and later status uses the engine task ID', 
   await assert.rejects(plugin.resourceAction({ id: hash, action: 'deleteFiles' }), /不支持/);
 });
 
+test('a file download sends its index and pause all is one engine operation', async () => {
+  operations.length = 0;
+  await plugin.search({ query: magnet });
+  await assert.rejects(plugin.resourceAction({ id: hash, action: 'startFile', fileIndex: 2 }), /升级山海/);
+  assert.equal(operations.length, 0);
+  host.capabilities.torrentFileSelection = true;
+  try {
+    await plugin.resourceAction({ id: hash, action: 'startFile', fileIndex: 2 });
+    await plugin.resourceAction({ id: `resource-file:${hash}:3`, action: 'start' });
+    await plugin.pauseResourceDownloads();
+    assert.deepEqual(operations, [{ action: 'start', magnet, index: 2 }, { action: 'start', magnet, index: 3 }, { action: 'pauseAll' }]);
+  } finally { delete host.capabilities.torrentFileSelection; }
+});
+
 test('partial media stays passive until playback asks for the selected native file', async () => {
   const original = host.torrent;
   storage.clear(); operations.length = 0;

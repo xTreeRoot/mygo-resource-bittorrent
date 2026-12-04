@@ -121,14 +121,18 @@ async function resourceDownloads() {
   return entries;
 }
 
-export async function resourceAction({ id, action }) {
-  if (!['inspect', 'status', 'start', 'pause', 'resume', 'remove'].includes(action)) throw new Error('不支持的资源操作');
+export async function resourceAction({ id, action, fileIndex }) {
+  if (!['inspect', 'status', 'start', 'startFile', 'pause', 'resume', 'remove'].includes(action)) throw new Error('不支持的资源操作');
   const selection = parseResourceFileID(id);
   if (selection) {
     if (action === 'remove') throw new Error('请在下载列表删除原资源任务');
-    const state = await resourceAction({ id: selection.parentID, action });
+    const useFile = action === 'startFile' || (action === 'start' && host.capabilities?.torrentFileSelection);
+    const state = await resourceAction({ id: selection.parentID, action: useFile ? 'startFile' : action, fileIndex: selection.index });
     const files = state.files.filter(file => file.index === selection.index);
     return { ...state, size: files[0]?.size, name: files[0]?.name.split(/[\\/]/).pop(), files };
+  }
+  if (action === 'startFile' && (!host.capabilities?.torrentFileSelection || !Number.isSafeInteger(fileIndex) || fileIndex < 0)) {
+    throw new Error('请升级山海并重新选择要下载的文件');
   }
 
   const item = resource(id);
@@ -137,7 +141,8 @@ export async function resourceAction({ id, action }) {
     return { id: item.id, name: item.name, state: 'ready', transport: 'stream', files: [{ index: 0, name: item.name, mediaType: item.resourceType, url: item.url, size: 0, downloaded: 0 }] };
   }
   const identifiers = host.storage.get('engineIds') || {};
-  const request = ['inspect', 'start'].includes(action) ? { action, magnet: item.magnet } : { action, id: identifiers[id] || id };
+  const request = action === 'startFile' ? { action: 'start', magnet: item.magnet, index: fileIndex }
+    : ['inspect', 'start'].includes(action) ? { action, magnet: item.magnet } : { action, id: identifiers[id] || id };
   const state = await torrent(request);
   if (action === 'remove') {
     if (state?.removed !== true) throw new Error('下载任务未删除');
@@ -153,7 +158,8 @@ export async function resourceAction({ id, action }) {
   const files = resourceFiles(state.files);
   if (files.length && typeof state.name === 'string' && state.name.trim()) {
     const kinds = [...new Set(files.map(file => file.mediaType).filter(kind => ['music', 'video'].includes(kind)))];
-    remember([{ ...item, name: state.name, namePending: false, size: state.size ?? item.size,
+    const resourceSize = state.selection?.length ? files.reduce((sum, file) => sum + (file.size || 0), 0) : state.size;
+    remember([{ ...item, name: state.name, namePending: false, size: resourceSize ?? item.size,
       resourceType: kinds.length > 1 ? 'mixed' : kinds[0] || item.resourceType || 'other' }]);
   }
   return { ...transferFeedback(state), transport: 'torrent', name: files.length ? state.name || item.name : item.name, files };
@@ -161,6 +167,10 @@ export async function resourceAction({ id, action }) {
 
 export async function resourceLibrary(input = {}) {
   return await performResourceLibrary(input, { search, resourceAction, downloads: resourceDownloads });
+}
+
+export async function pauseResourceDownloads() {
+  return await torrent({ action: 'pauseAll' });
 }
 
 async function resolvePlayableResource(id) {

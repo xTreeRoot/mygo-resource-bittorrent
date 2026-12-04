@@ -1,7 +1,7 @@
 {
   "id": "bittorrent",
   "name": "磁力资源",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "main": "index.js",
   "playback": "stream",
   "minAppVersion": "0.1.30",

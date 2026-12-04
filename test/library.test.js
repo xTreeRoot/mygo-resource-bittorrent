@@ -116,7 +116,7 @@ test('file identities round-trip encoded URLs and classification separates every
   const parent = 'url:https://media.example/movie.m3u8?x=中文:0';
   assert.deepEqual(parseResourceFileID(resourceFileID(parent, 2)), { parentID: parent, index: 2 });
   assert.equal(parseResourceFileID('resource-file:bad:-1'), null);
-  assert.deepEqual(['song.FLAC', 'movie.MKV', 'cover.png', 'captions.srt', 'notes.txt'].map(mediaType), ['music', 'video', 'image', 'subtitle', 'other']);
+  assert.deepEqual(['song.FLAC', 'movie.MKV', 'cover.png', 'captions.srt', 'notes.txt', 'book.epub', 'file.zip'].map(mediaType), ['music', 'video', 'image', 'subtitle', 'text', 'book', 'other']);
 });
 
 test('download snapshots preserve resource-to-engine IDs for pause and resume', async () => {

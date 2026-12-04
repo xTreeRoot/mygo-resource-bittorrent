@@ -12,6 +12,8 @@ export function mediaType(name) {
   if (audioExtensions.has(extension)) return 'music';
   if (videoExtensions.has(extension)) return 'video';
   if (imageExtensions.has(extension)) return 'image';
+  if (['epub', 'pdf', 'mobi', 'azw', 'azw3', 'fb2', 'cbz', 'cbr'].includes(extension)) return 'book';
+  if (['txt', 'md', 'log', 'csv'].includes(extension)) return 'text';
   if (['srt', 'ass', 'ssa', 'vtt'].includes(extension)) return 'subtitle';
   return 'other';
 }
